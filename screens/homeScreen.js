@@ -10,15 +10,16 @@ import {
   Alert,
   ActivityIndicator,
   Platform,
-  KeyboardAvoidingView
+  KeyboardAvoidingView,
+  Button,
 } from 'react-native';
-import { Camera } from 'expo-camera';
+import { CameraView, Camera } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { SwipeListView } from 'react-native-swipe-list-view';
 import { executeSql } from '../components/database/database';
 import { Picker } from '@react-native-picker/picker';
 
-const HomeScreen = ({ route }) => {
+const HomeScreen = ({ route, navigation }) => {
   // State management
   const [hasCameraPermission, setHasCameraPermission] = useState(null);
   const [camera, setCamera] = useState(null);
@@ -26,23 +27,35 @@ const HomeScreen = ({ route }) => {
   const [description, setDescription] = useState('');
   const [journals, setJournals] = useState([]);
   const [editingId, setEditingId] = useState(null);
-  const [category, setCategory] = useState('All');
+  const [entryCategory, setEntryCategory] = useState('Breakfast');
+  const [filterCategory, setFilterCategory] = useState('All');
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Categories for filtering
-  const categories = ['All', 'Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+  const categories = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+  const filterOptions = ['All', ...categories];
 
   // Initialize camera and load journals
   useEffect(() => {
     const initialize = async () => {
-      // Request camera permissions
-      const { status } = await Camera.requestCameraPermissionsAsync();
-      setHasCameraPermission(status === 'granted');
-      
-      // Load journal entries
-      await loadJournals();
-      setIsLoading(false);
+      try {
+        // Request camera permissions
+        if (Camera?.requestCameraPermissionsAsync) {
+          const { status } = await Camera.requestCameraPermissionsAsync();
+          setHasCameraPermission(status === 'granted');
+        } else {
+          console.warn('Camera.requestCameraPermissionsAsync is unavailable');
+          setHasCameraPermission(false);
+        }
+
+        // Load journal entries
+        await loadJournals();
+      } catch (error) {
+        console.error('HomeScreen initialize error:', error);
+        Alert.alert('Initialization Error', 'Unable to load the home screen. Please try again.');
+      } finally {
+        setIsLoading(false);
+      }
     };
 
     initialize();
@@ -110,7 +123,6 @@ const HomeScreen = ({ route }) => {
     }
   };
 
-  // Save or update journal entry
   const saveJournal = async () => {
     if (!image || !description.trim()) {
       Alert.alert('Validation Error', 'Please add both an image and description');
@@ -125,21 +137,19 @@ const HomeScreen = ({ route }) => {
       }
 
       if (editingId) {
-        // Update existing entry
         await executeSql(
           'UPDATE journals SET image = ?, description = ?, category = ? WHERE id = ?',
-          [image, description.trim(), category, editingId]
+          [image, description.trim(), entryCategory, editingId]
         );
         Alert.alert('Success', 'Journal updated successfully');
       } else {
-        // Create new entry
         await executeSql(
           'INSERT INTO journals (userId, image, description, category, date) VALUES (?, ?, ?, ?, ?)',
           [
             userId,
             image,
             description.trim(),
-            category,
+            entryCategory,
             new Date().toISOString(),
           ]
         );
@@ -151,6 +161,16 @@ const HomeScreen = ({ route }) => {
     } catch (error) {
       console.error('Save error:', error);
       Alert.alert('Error', 'An unexpected error occurred');
+    }
+  };
+
+  const requestCameraPermission = async () => {
+    if (Camera?.requestCameraPermissionsAsync) {
+      const { status } = await Camera.requestCameraPermissionsAsync();
+      setHasCameraPermission(status === 'granted');
+    } else {
+      Alert.alert('Permission Error', 'Camera permission API is unavailable on this device.');
+      setHasCameraPermission(false);
     }
   };
 
@@ -185,18 +205,16 @@ const HomeScreen = ({ route }) => {
     );
   };
 
-  // Reset form fields
   const resetForm = () => {
     setImage(null);
     setDescription('');
     setEditingId(null);
-    setCategory('All');
+    setEntryCategory(categories[0]);
   };
 
-  // Filter journals by category
-  const filteredJournals = category === 'All'
+  const filteredJournals = filterCategory === 'All'
     ? journals
-    : journals.filter((item) => item.category === category);
+    : journals.filter((item) => item.category === filterCategory);
 
   // Loading state
   if (isLoading) {
@@ -215,7 +233,7 @@ const HomeScreen = ({ route }) => {
         <Text>Camera permission is required to take photos</Text>
         <Button
           title="Grant Permission"
-          onPress={() => Camera.requestCameraPermissionsAsync()}
+          onPress={requestCameraPermission}
         />
       </View>
     );
@@ -229,7 +247,7 @@ const HomeScreen = ({ route }) => {
       {/* Camera Modal */}
       <Modal visible={isCameraOpen} animationType="slide">
         <View style={styles.cameraContainer}>
-          <Camera
+          <CameraView
             style={styles.camera}
             ref={(ref) => setCamera(ref)}
             ratio="16:9"
@@ -252,9 +270,17 @@ const HomeScreen = ({ route }) => {
 
       {/* Journal Input Section */}
       <View style={styles.inputContainer}>
-        <Text style={styles.sectionTitle}>
-          {editingId ? 'Edit Journal Entry' : 'Add New Journal Entry'}
-        </Text>
+        <View style={styles.headerRow}>
+          <Text style={styles.sectionTitle}>
+            {editingId ? 'Edit Journal Entry' : 'Add New Journal Entry'}
+          </Text>
+          <TouchableOpacity
+            style={styles.logoutButton}
+            onPress={() => navigation.replace('Auth')}
+          >
+            <Text style={styles.logoutButtonText}>Logout</Text>
+          </TouchableOpacity>
+        </View>
 
         {/* Image Preview */}
         {image ? (
@@ -296,8 +322,8 @@ const HomeScreen = ({ route }) => {
           <Text style={styles.pickerLabel}>Category:</Text>
           <View style={styles.pickerWrapper}>
             <Picker
-              selectedValue={category}
-              onValueChange={(itemValue) => setCategory(itemValue)}
+              selectedValue={entryCategory}
+              onValueChange={(itemValue) => setEntryCategory(itemValue)}
               style={styles.picker}
             >
               {categories.map((cat) => (
@@ -337,11 +363,11 @@ const HomeScreen = ({ route }) => {
           <Text style={styles.filterLabel}>Filter by:</Text>
           <View style={styles.filterPickerWrapper}>
             <Picker
-              selectedValue={category}
-              onValueChange={(itemValue) => setCategory(itemValue)}
+              selectedValue={filterCategory}
+              onValueChange={(itemValue) => setFilterCategory(itemValue)}
               style={styles.filterPicker}
             >
-              {categories.map((cat) => (
+              {filterOptions.map((cat) => (
                 <Picker.Item key={cat} label={cat} value={cat} />
               ))}
             </Picker>
@@ -379,7 +405,7 @@ const HomeScreen = ({ route }) => {
                     setEditingId(item.id);
                     setDescription(item.description);
                     setImage(item.image);
-                    setCategory(item.category);
+                    setEntryCategory(item.category);
                   }}
                 >
                   <Text style={styles.hiddenButtonText}>Edit</Text>
@@ -399,9 +425,9 @@ const HomeScreen = ({ route }) => {
         ) : (
           <View style={styles.emptyState}>
             <Text style={styles.emptyStateText}>
-              {category === 'All'
+              {filterCategory === 'All'
                 ? 'No journal entries yet. Add your first entry above!'
-                : `No entries in ${category} category`}
+                : `No entries in ${filterCategory} category`}
             </Text>
           </View>
         )}
@@ -469,6 +495,22 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 5,
     elevation: 3,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 15,
+  },
+  logoutButton: {
+    backgroundColor: '#ea4335',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 5,
+  },
+  logoutButtonText: {
+    color: 'white',
+    fontWeight: 'bold',
   },
   sectionTitle: {
     fontSize: 18,

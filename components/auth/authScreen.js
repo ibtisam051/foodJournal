@@ -37,18 +37,21 @@ const AuthScreen = ({ navigation }) => {
 
   const handleAuth = async () => {
     if (!validateInputs()) return;
-    
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPassword = password.trim();
     setIsLoading(true);
+
     try {
       if (isLogin) {
         // Login logic
         const result = await executeSql(
           'SELECT id FROM users WHERE email = ? AND password = ?',
-          [email, password]
+          [normalizedEmail, normalizedPassword]
         );
-        
+
         if (result.rows.length > 0) {
-          navigation.navigate('Home', { userId: result.rows.item(0).id });
+          navigation.navigate('Home', { userId: result.rows._array[0].id });
         } else {
           Alert.alert('Authentication Failed', 'Invalid email or password');
         }
@@ -57,20 +60,29 @@ const AuthScreen = ({ navigation }) => {
         // First check if email exists
         const checkResult = await executeSql(
           'SELECT id FROM users WHERE email = ?',
-          [email]
+          [normalizedEmail]
         );
-        
+
         if (checkResult.rows.length > 0) {
           Alert.alert('Registration Failed', 'Email already exists');
           return;
         }
-        
-        const insertResult = await executeSql(
-          'INSERT INTO users (email, password) VALUES (?, ?)',
-          [email, password]
-        );
-        
-        navigation.navigate('Home', { userId: insertResult.insertId });
+
+        try {
+          const insertResult = await executeSql(
+            'INSERT INTO users (email, password) VALUES (?, ?)',
+            [normalizedEmail, normalizedPassword]
+          );
+
+          navigation.navigate('Home', { userId: insertResult.insertId });
+        } catch (insertError) {
+          const message = String(insertError?.message || '').toLowerCase();
+          if (message.includes('unique constraint failed') || message.includes('users.email')) {
+            Alert.alert('Registration Failed', 'Email already exists');
+          } else {
+            throw insertError;
+          }
+        }
       }
     } catch (error) {
       console.error('Database error:', error);

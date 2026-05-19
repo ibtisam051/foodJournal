@@ -1,42 +1,36 @@
 import * as SQLite from 'expo-sqlite';
 
-// Database instance with initialization flag
 let db;
 let isInitialized = false;
 
-// Initialize the database
 const initDatabase = async () => {
   try {
     if (isInitialized) return db;
-    
-    // Open database connection
+
     db = await SQLite.openDatabaseAsync('FoodJournal.db');
-    
-    // Create tables
     await db.execAsync('PRAGMA journal_mode = WAL');
-    
-    await db.withTransactionAsync(async (tx) => {
-      await tx.execAsync(
-        `CREATE TABLE IF NOT EXISTS users (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, 
-          email TEXT UNIQUE, 
-          password TEXT
-        );`
-      );
-      
-      await tx.execAsync(
-        `CREATE TABLE IF NOT EXISTS journals (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, 
-          userId INTEGER, 
-          image TEXT, 
-          description TEXT, 
-          date TEXT, 
-          category TEXT, 
-          FOREIGN KEY(userId) REFERENCES users(id)
-        );`
-      );
-    });
-    
+    await db.execAsync('PRAGMA foreign_keys = ON');
+
+    await db.execAsync(
+      `CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT UNIQUE,
+        password TEXT
+      );`
+    );
+
+    await db.execAsync(
+      `CREATE TABLE IF NOT EXISTS journals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        userId INTEGER,
+        image TEXT,
+        description TEXT,
+        date TEXT,
+        category TEXT,
+        FOREIGN KEY(userId) REFERENCES users(id)
+      );`
+    );
+
     isInitialized = true;
     console.log('Database initialized successfully');
     return db;
@@ -46,16 +40,46 @@ const initDatabase = async () => {
   }
 };
 
-// Execute SQL queries with automatic initialization
 const executeSql = async (query, params = []) => {
   try {
     if (!isInitialized) {
       await initDatabase();
     }
-    
-    return await db.withTransactionAsync(async (tx) => {
-      return await tx.execAsync(query, params);
-    });
+
+    const statement = await db.prepareAsync(query);
+    try {
+      const result = params.length > 0
+        ? await statement.executeAsync(params)
+        : await statement.executeAsync();
+
+      const rows = [];
+      for await (const row of result) {
+        rows.push(row);
+      }
+
+      return {
+        rows: {
+          _array: rows,
+          length: rows.length,
+        },
+        insertId: result.lastInsertRowId,
+        rowsAffected: result.changes,
+      };
+    } finally {
+      if (statement) {
+        try {
+          await statement.finalizeAsync();
+        } catch (finalizeError) {
+          const message = String(finalizeError?.message || '').toLowerCase();
+          if (
+            !message.includes('unique constraint failed') &&
+            !message.includes('already finalized')
+          ) {
+            console.warn('Statement finalize failed:', finalizeError);
+          }
+        }
+      }
+    }
   } catch (error) {
     console.error('SQL execution error:', error);
     throw error;
