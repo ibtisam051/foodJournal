@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   TextInput,
@@ -18,6 +18,7 @@ const AuthScreen = ({ navigation }) => {
   const [password, setPassword] = useState('');
   const [isLogin, setIsLogin] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   const validateInputs = () => {
     if (!email.trim() || !password.trim()) {
@@ -36,11 +37,14 @@ const AuthScreen = ({ navigation }) => {
   };
 
   const handleAuth = async () => {
+    if (isSubmittingRef.current) return;
     if (!validateInputs()) return;
+
+    isSubmittingRef.current = true;
+    setIsLoading(true);
 
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedPassword = password.trim();
-    setIsLoading(true);
 
     try {
       if (isLogin) {
@@ -56,18 +60,7 @@ const AuthScreen = ({ navigation }) => {
           Alert.alert('Authentication Failed', 'Invalid email or password');
         }
       } else {
-        // Registration logic
-        // First check if email exists
-        const checkResult = await executeSql(
-          'SELECT id FROM users WHERE email = ?',
-          [normalizedEmail]
-        );
-
-        if (checkResult.rows.length > 0) {
-          Alert.alert('Registration Failed', 'Email already exists');
-          return;
-        }
-
+        // Registration logic: insert directly and rely on the UNIQUE constraint
         try {
           const insertResult = await executeSql(
             'INSERT INTO users (email, password) VALUES (?, ?)',
@@ -88,6 +81,7 @@ const AuthScreen = ({ navigation }) => {
       console.error('Database error:', error);
       Alert.alert('Error', 'An unexpected error occurred. Please try again.');
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
     }
   };

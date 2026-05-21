@@ -14,10 +14,44 @@ const initDatabase = async () => {
     await db.execAsync(
       `CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        email TEXT UNIQUE,
+        email TEXT,
         password TEXT
       );`
     );
+
+    // If a UNIQUE index on users.email exists from a previous schema,
+    // drop it so email is no longer constrained to be unique.
+    try {
+      const indexListStmt = await db.prepareAsync("PRAGMA index_list('users')");
+      try {
+        const indexListResult = await indexListStmt.executeAsync();
+        for await (const idxRow of indexListResult) {
+          // idxRow.unique is 1 for unique indexes
+          if (idxRow.unique === 1 || String(idxRow.unique) === '1') {
+            const indexName = idxRow.name;
+            // Check the indexed columns
+            const indexInfoStmt = await db.prepareAsync(`PRAGMA index_info('${indexName}')`);
+            try {
+              const indexInfoResult = await indexInfoStmt.executeAsync();
+              for await (const infoRow of indexInfoResult) {
+                if (infoRow.name === 'email') {
+                  // Drop the unique index that enforces uniqueness on email
+                  await db.execAsync(`DROP INDEX IF EXISTS ${indexName}`);
+                  break;
+                }
+              }
+            } finally {
+              try { await indexInfoStmt.finalizeAsync(); } catch (e) { /* ignore */ }
+            }
+          }
+        }
+      } finally {
+        try { await indexListStmt.finalizeAsync(); } catch (e) { /* ignore */ }
+      }
+    } catch (e) {
+      // Non-fatal: if introspection fails, continue without dropping index
+      console.warn('Index introspection failed:', e);
+    }
 
     await db.execAsync(
       `CREATE TABLE IF NOT EXISTS journals (
@@ -40,49 +74,60 @@ const initDatabase = async () => {
   }
 };
 
+const isUniqueConstraintError = (error) => {
+  const rawMessage = String(error?.message || error?.toString() || '').toLowerCase();
+  const causeMessage = String(error?.cause?.message || error?.cause || '').toLowerCase();
+  return [rawMessage, causeMessage].some((message) =>
+    message.includes('unique constraint failed') || message.includes('users.email')
+  );
+};
+
 const executeSql = async (query, params = []) => {
+  let statement;
+  let executionError;
+
   try {
     if (!isInitialized) {
       await initDatabase();
     }
 
-    const statement = await db.prepareAsync(query);
-    try {
-      const result = params.length > 0
-        ? await statement.executeAsync(params)
-        : await statement.executeAsync();
+    statement = await db.prepareAsync(query);
+    const result = params.length > 0
+      ? await statement.executeAsync(params)
+      : await statement.executeAsync();
 
-      const rows = [];
-      for await (const row of result) {
-        rows.push(row);
-      }
+    const rows = [];
+    for await (const row of result) {
+      rows.push(row);
+    }
 
-      return {
-        rows: {
-          _array: rows,
-          length: rows.length,
-        },
-        insertId: result.lastInsertRowId,
-        rowsAffected: result.changes,
-      };
-    } finally {
-      if (statement) {
-        try {
-          await statement.finalizeAsync();
-        } catch (finalizeError) {
-          const message = String(finalizeError?.message || '').toLowerCase();
-          if (
-            !message.includes('unique constraint failed') &&
-            !message.includes('already finalized')
-          ) {
+    return {
+      rows: {
+        _array: rows,
+        length: rows.length,
+      },
+      insertId: result.lastInsertRowId,
+      rowsAffected: result.changes,
+    };
+  } catch (error) {
+    executionError = error;
+    if (!isUniqueConstraintError(error)) {
+      console.error('SQL execution error:', error);
+    }
+    throw error;
+  } finally {
+    if (statement) {
+      try {
+        await statement.finalizeAsync();
+      } catch (finalizeError) {
+        if (!executionError) {
+          const finalizeMessage = String(finalizeError?.message || '').toLowerCase();
+          if (!finalizeMessage.includes('already finalized')) {
             console.warn('Statement finalize failed:', finalizeError);
           }
         }
       }
     }
-  } catch (error) {
-    console.error('SQL execution error:', error);
-    throw error;
   }
 };
 
